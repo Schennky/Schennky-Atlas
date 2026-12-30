@@ -121,6 +121,10 @@ La base carrée anthracite avec le S métallique est commune à la gamme Schennk
 - `cargo test` : tests unitaires sur un registre simulé. Ils ne modifient pas le PC.
 - `cargo test -- --ignored --nocapture` : exécute le scan réel en lecture seule et affiche les résultats de tous les modules. Ce mode teste aussi l'écriture puis l'annulation dans une clé jetable `HKCU\Software\SchennkyAtlasTest`, supprimée à la fin. Il lance aussi un vrai speedtest et un vrai benchmark DNS (environ 1 minute).
 
+## Contribuer
+
+Les rapports de bug, les idées et les pull requests sont les bienvenus : voir [CONTRIBUTING.md](CONTRIBUTING.md). Pour une faille de sécurité, suis la [politique de sécurité](SECURITY.md).
+
 ## Licence
 
 Copyright (C) 2026 Schennky

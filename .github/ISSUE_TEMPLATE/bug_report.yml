@@ -1,0 +1,79 @@
+name: 🐞 Signaler un bug / Bug report
+description: Un résultat faux, un plantage ou un changement qui ne s'applique pas.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci de prendre le temps de signaler ce problème.
+        **Une faille de sécurité ?** Ne la signale pas ici : utilise le [signalement privé](https://github.com/Schennky/Schennky-Atlas/security/advisories/new).
+  - type: input
+    id: version
+    attributes:
+      label: Version de Schennky Atlas
+      description: Affichée en bas de la barre latérale.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Version de Windows
+      description: "Touche Windows + R, puis `winver`."
+      placeholder: "Windows 11 24H2 (build 26100.2605)"
+    validations:
+      required: true
+  - type: dropdown
+    id: module
+    attributes:
+      label: Partie concernée
+      options:
+        - Performances en jeu
+        - Bilan de sécurité
+        - Confidentialité
+        - Lenteurs et plantages
+        - Vérification matérielle
+        - Nettoyage du stockage
+        - Diagnostic réseau (dont speedtest et benchmark DNS)
+        - Inventaire
+        - Journal / annulation
+        - Installation / mises à jour
+        - Autre
+    validations:
+      required: true
+  - type: dropdown
+    id: admin
+    attributes:
+      label: L'application était-elle lancée en administrateur ?
+      options:
+        - "Oui"
+        - "Non"
+        - Je ne sais pas
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Ce qui s'est passé
+      description: Ce que tu as fait, ce que tu attendais, et ce qui s'est produit à la place.
+      placeholder: |
+        1. J'ai lancé le scan « Vérification matérielle »
+        2. Le contrôle « RAM à sa vitesse nominale » indique…
+        3. Alors que dans le BIOS…
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Message d'erreur, capture d'écran
+      description: |
+        Colle le message d'erreur ou glisse une capture d'écran ici.
+        Si un changement est en cause, tu peux joindre `%LOCALAPPDATA%\SchennkyAtlas\journal.json`.
+        Relis-le avant : il contient des noms de réglages et de dossiers de ton PC.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Vérifications
+      options:
+        - label: J'ai vérifié qu'aucune issue existante ne décrit déjà ce problème.
+          required: true

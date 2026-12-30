@@ -1,0 +1,28 @@
+name: 💡 Proposer une idée / Feature request
+description: Un nouveau contrôle, une correction en un clic ou une amélioration.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: Le besoin
+      description: Quel problème cette idée résout-elle ? Dans quelle situation ?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Ce que tu proposes
+      description: Ce qu'Atlas devrait vérifier ou corriger, et comment le résultat devrait s'afficher.
+    validations:
+      required: true
+  - type: textarea
+    id: reversible
+    attributes:
+      label: Réversibilité
+      description: Si l'idée modifie le PC, comment revenir en arrière ? (clé de registre, réglage, service…)
+  - type: textarea
+    id: sources
+    attributes:
+      label: Sources
+      description: Documentation Microsoft, article ou mesure qui justifie l'idée.
