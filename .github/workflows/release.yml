@@ -1,0 +1,61 @@
+# Publie une release quand un tag vX.Y.Z est poussé :
+# compile l'application, crée l'installeur Inno Setup et le joint à la release GitHub.
+# L'application vérifie cette release au démarrage pour proposer la mise à jour.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Vérifier que le tag correspond à Cargo.toml
+        shell: pwsh
+        run: |
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ("v$version" -ne $env:GITHUB_REF_NAME) {
+            throw "Le tag $env:GITHUB_REF_NAME ne correspond pas à la version $version de Cargo.toml."
+          }
+          "VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Mettre à jour Rust
+        run: rustup update stable --no-self-update; rustup default stable
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: Compilation
+        run: cargo build --release --locked
+
+      - name: Installeur
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc /Q "/DAppVersion=$env:VERSION" installer\atlas.iss
+          if ($LASTEXITCODE -ne 0) { throw "Échec de la compilation de l'installeur." }
+
+      - name: Publier la release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Les versions 0.x sont des bêtas : elles restent des releases normales pour que
+          # l'application les propose en mise à jour (elle ignore les pre-releases GitHub).
+          $title = "Schennky Atlas $env:VERSION"
+          $notes = ""
+          if ($env:VERSION.StartsWith("0.")) {
+            $title += " (bêta)"
+            $notes = "⚠️ **Version bêta.** Crée un point de restauration avant d'appliquer des changements et signale les problèmes dans les [issues](https://github.com/${{ github.repository }}/issues)."
+          }
+          gh release create $env:GITHUB_REF_NAME "target\installer\SchennkyAtlas-Setup-$env:VERSION.exe" `
+            --title $title --notes $notes --generate-notes

@@ -60,6 +60,47 @@ L'onglet **Inventaire** résume :
 - **Point de restauration.** Le bouton **Point de restauration** (administrateur) appelle `Checkpoint-Computer`.
 - **Estimations.** Les impacts sont des estimations. Teste un réglage à la fois.
 
+## Installation
+
+Télécharge `SchennkyAtlas-Setup-<version>.exe` depuis la [dernière release](https://github.com/Schennky/Schennky-Atlas/releases/latest) et lance-le.
+
+- L'application s'installe pour tous les utilisateurs dans `C:\Program Files\Schennky\Atlas` : l'installeur demande donc les droits administrateur.
+- Elle se désinstalle depuis **Paramètres > Applications > Applications installées**. Le journal d'annulation (`%LOCALAPPDATA%\SchennkyAtlas`) est conservé.
+- L'installeur n'est pas signé : Windows SmartScreen peut afficher « Windows a protégé votre ordinateur ». Clique sur **Informations complémentaires**, puis **Exécuter quand même**.
+
+## Mises à jour
+
+Au démarrage, l'application interroge la dernière release publiée sur GitHub. Le bas de la barre latérale indique la version installée et le résultat, et le lien **Rechercher les mises à jour** relance la vérification.
+
+Quand une version plus récente existe, un bandeau la propose, avec ses nouveautés. **Installer la mise à jour** :
+
+1. télécharge l'installeur joint à la release ;
+2. vérifie sa taille et son empreinte SHA-256, publiée par GitHub ;
+3. attend la fin d'un scan ou d'un changement en cours ;
+4. ferme l'application, installe la mise à jour en mode silencieux (Windows demande les droits administrateur), puis relance l'application.
+
+Les brouillons et les préversions (*pre-release*) ne sont jamais proposés. Les versions 0.x sont des **bêtas** : elles sont publiées comme des releases normales, avec « (bêta) » dans leur titre et dans l'application, pour être proposées en mise à jour.
+
+## Publier une nouvelle version
+
+1. Change `version` dans `Cargo.toml` (par exemple `0.2.0`), puis lance `cargo build` pour mettre à jour `Cargo.lock`.
+2. Committe, puis crée et pousse le tag correspondant :
+
+   ```powershell
+   git tag v0.2.0
+   git push origin main v0.2.0
+   ```
+
+3. Le workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) vérifie que le tag correspond à `Cargo.toml`, lance les tests, compile l'application et l'installeur, puis publie la release avec `SchennkyAtlas-Setup-0.2.0.exe`. Les notes de version sont générées automatiquement et modifiables ensuite sur GitHub.
+
+Pour créer l'installeur en local, installe [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`), puis lance, après `cargo build --release` :
+
+```powershell
+ISCC.exe /DAppVersion=0.2.0 installer\atlas.iss
+```
+
+L'installeur est créé dans `target\installer\`.
+
 ## Compilation et lancement
 
 1. Installe Rust stable (`rustup`) ainsi que les outils de build C++ de Visual Studio avec le SDK Windows.

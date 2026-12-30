@@ -9,6 +9,7 @@ mod nettest;
 mod power;
 mod registry;
 mod theme;
+mod update;
 mod windows;
 
 use actions::{Entry, Undo};
@@ -39,6 +40,26 @@ enum View {
     Journal,
 }
 
+enum UpdateMsg {
+    Checked(Result<Option<update::Release>, String>, bool),
+    Downloaded(Result<std::path::PathBuf, String>),
+}
+
+/// Update state; the check and the download run on their own thread, beside scans and changes.
+enum UpdateState {
+    Idle,
+    Checking,
+    UpToDate,
+    CheckFailed(String),
+    Available(update::Release),
+    Downloading(update::Release),
+    /// Downloaded and verified; installed as soon as no other task is running.
+    Ready(update::Release, std::path::PathBuf),
+    Failed(update::Release, String),
+    /// Hidden with « Plus tard » until the user asks to see it again.
+    Dismissed(update::Release),
+}
+
 struct Auditor {
     facts: Option<Result<facts::Facts, String>>,
     checks: Vec<Check>,
@@ -57,6 +78,9 @@ struct Auditor {
     progress: nettest::Progress,
     cancel: Arc<AtomicBool>,
     measuring: bool,
+    update: UpdateState,
+    update_rx: Option<Receiver<UpdateMsg>>,
+    update_progress: nettest::Progress,
 }
 
 fn risk_color(level: Level) -> Color32 {
@@ -143,9 +167,165 @@ impl Auditor {
             progress: nettest::Progress::default(),
             cancel: Arc::new(AtomicBool::new(false)),
             measuring: false,
+            update: UpdateState::Idle,
+            update_rx: None,
+            update_progress: nettest::Progress::default(),
         };
         app.scan(ctx);
+        app.check_update(ctx, false);
         app
+    }
+
+    fn update_job(&mut self, ctx: &egui::Context, job: impl FnOnce() -> UpdateMsg + Send + 'static) {
+        let (sender, receiver) = mpsc::channel();
+        let ctx = ctx.clone();
+        let spawned = std::thread::Builder::new().spawn(move || {
+            let _ = sender.send(job());
+            ctx.request_repaint();
+        });
+        match spawned {
+            Ok(_) => self.update_rx = Some(receiver),
+            Err(err) => self.notices.push((false, format!("Impossible de lancer la tâche : {err}"))),
+        }
+    }
+
+    /// `manual`: requested by the user, so the result is always reported.
+    fn check_update(&mut self, ctx: &egui::Context, manual: bool) {
+        if self.update_rx.is_some() {
+            return;
+        }
+        self.update = UpdateState::Checking;
+        self.update_job(ctx, move || UpdateMsg::Checked(update::check(), manual));
+    }
+
+    fn download_update(&mut self, ctx: &egui::Context, release: update::Release) {
+        let Some(installer) = release.installer.clone() else { return };
+        if let Ok(mut p) = self.update_progress.lock() {
+            p.clear();
+        }
+        let progress = self.update_progress.clone();
+        let repaint = ctx.clone();
+        self.update = UpdateState::Downloading(release);
+        self.update_job(ctx, move || {
+            let done = Arc::new(AtomicBool::new(false));
+            let ticker = {
+                let done = done.clone();
+                std::thread::spawn(move || {
+                    while !done.load(Ordering::Relaxed) {
+                        repaint.request_repaint();
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                    }
+                })
+            };
+            let result = update::download(&installer, &progress);
+            done.store(true, Ordering::Relaxed);
+            let _ = ticker.join();
+            UpdateMsg::Downloaded(result)
+        });
+    }
+
+    fn finish_update(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.update_rx {
+            let msg = match rx.try_recv() {
+                Ok(msg) => Some(msg),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => {
+                    self.update_rx = None;
+                    self.update = UpdateState::CheckFailed("La vérification s’est interrompue.".into());
+                    None
+                }
+            };
+            if let Some(msg) = msg {
+                self.update_rx = None;
+                let state = std::mem::replace(&mut self.update, UpdateState::Idle);
+                self.update = match (msg, state) {
+                    (UpdateMsg::Checked(Ok(Some(release)), _), _) => UpdateState::Available(release),
+                    (UpdateMsg::Checked(Ok(None), manual), _) => {
+                        if manual {
+                            self.notices.push((true, format!("Schennky Atlas {} est à jour.", update::CURRENT)));
+                        }
+                        UpdateState::UpToDate
+                    }
+                    (UpdateMsg::Checked(Err(err), manual), _) => {
+                        if manual {
+                            self.notices.push((false, err.clone()));
+                        }
+                        UpdateState::CheckFailed(err)
+                    }
+                    (UpdateMsg::Downloaded(Ok(path)), UpdateState::Downloading(release)) => UpdateState::Ready(release, path),
+                    (UpdateMsg::Downloaded(Err(err)), UpdateState::Downloading(release)) => UpdateState::Failed(release, err),
+                    (_, state) => state,
+                };
+            }
+        }
+        // Installing closes the app: wait until scans and changes are finished.
+        if let UpdateState::Ready(release, path) = &self.update {
+            if self.task.is_none() && !self.confirm {
+                match update::launch(path) {
+                    Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                    Err(err) => self.update = UpdateState::Failed(release.clone(), err),
+                }
+            }
+        }
+    }
+
+    fn update_banner(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let release = match &self.update {
+            UpdateState::Available(r) | UpdateState::Downloading(r) | UpdateState::Ready(r, _) | UpdateState::Failed(r, _) => r.clone(),
+            _ => return,
+        };
+        ui.add_space(8.0);
+        card(ui, theme::CYAN, |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(format!("Nouvelle version disponible : {}", release.version)).font(bold(16.0)).color(theme::TEXT));
+                    ui.label(RichText::new(format!("Version installée : {}", update::CURRENT)).color(theme::MUTED));
+                });
+                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                    match &self.update {
+                        UpdateState::Downloading(_) => {
+                            let progress = self.update_progress.lock().map(|p| p.clone()).unwrap_or_default();
+                            ui.label(RichText::new(if progress.is_empty() { "Téléchargement…".into() } else { progress }).color(theme::MUTED));
+                            ui.spinner();
+                        }
+                        UpdateState::Ready(..) => {
+                            ui.label(RichText::new("Installation dès la fin de l’opération en cours…").color(theme::MUTED));
+                            ui.spinner();
+                        }
+                        _ => {
+                            if release.installer.is_some() {
+                                if primary_button(ui, self.gradient.id(), "Installer la mise à jour", true)
+                                    .on_hover_text("Télécharge et vérifie l’installeur, puis ferme l’application, installe la mise à jour et la relance.")
+                                    .clicked()
+                                {
+                                    self.download_update(ctx, release.clone());
+                                }
+                            }
+                            if ui.add(ghost_button("Plus tard")).clicked() {
+                                self.update = UpdateState::Dismissed(release.clone());
+                            }
+                        }
+                    }
+                    if ui.add(ghost_button("Voir les nouveautés")).clicked() {
+                        if let Err(err) = update::open_page(&release.page) {
+                            self.notices.push((false, err));
+                        }
+                    }
+                });
+            });
+            if let UpdateState::Failed(_, err) = &self.update {
+                theme::toast(ui, false, err);
+            }
+            if release.installer.is_none() {
+                ui.label(RichText::new("Aucun installeur n’est joint à cette release : télécharge-la depuis la page GitHub.").color(theme::ORANGE));
+            }
+            if !release.notes.is_empty() {
+                egui::CollapsingHeader::new("Nouveautés").id_salt("update-notes").show(ui, |ui| {
+                    let notes: String = release.notes.chars().take(2000).collect();
+                    egui::ScrollArea::vertical().max_height(160.0).show(ui, |ui| ui.label(RichText::new(notes).color(theme::MUTED)));
+                });
+            }
+        });
     }
 
     fn is_admin(&self) -> bool {
@@ -360,6 +540,35 @@ impl Auditor {
         if nav_item(ui, tex, "↺", "Journal", journal, self.view == View::Journal).clicked() {
             self.view = View::Journal;
         }
+        ui.with_layout(Layout::bottom_up(egui::Align::Min), |ui| {
+            let ctx = ui.ctx().clone();
+            let (text, color) = match &self.update {
+                UpdateState::Checking => ("Recherche de mises à jour…".to_string(), theme::MUTED),
+                UpdateState::UpToDate => ("À jour".to_string(), theme::GREEN),
+                UpdateState::CheckFailed(_) => ("Mises à jour : vérification impossible".to_string(), theme::ORANGE),
+                UpdateState::Available(r)
+                | UpdateState::Downloading(r)
+                | UpdateState::Ready(r, _)
+                | UpdateState::Failed(r, _)
+                | UpdateState::Dismissed(r) => (format!("Version {} disponible", r.version), theme::CYAN),
+                UpdateState::Idle => (String::new(), theme::MUTED),
+            };
+            let idle = self.update_rx.is_none() && !matches!(self.update, UpdateState::Ready(..));
+            if let UpdateState::Dismissed(release) = &self.update {
+                if ui.add(egui::Button::new(RichText::new("Afficher la mise à jour").small().color(theme::CYAN)).frame(false)).clicked() {
+                    self.update = UpdateState::Available(release.clone());
+                }
+            } else if ui.add_enabled(idle, egui::Button::new(RichText::new("Rechercher les mises à jour").small()).frame(false)).clicked() {
+                self.check_update(&ctx, true);
+            }
+            if !text.is_empty() {
+                let label = ui.label(RichText::new(text).small().color(color));
+                if let UpdateState::CheckFailed(err) = &self.update {
+                    label.on_hover_text(err);
+                }
+            }
+            ui.label(RichText::new(format!("Schennky Atlas {}{}", update::CURRENT, if update::CURRENT.starts_with("0.") { " (bêta)" } else { "" })).small().color(theme::MUTED));
+        });
     }
 
     fn header(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -411,6 +620,7 @@ impl Auditor {
                 }
             });
         });
+        self.update_banner(ui, ctx);
         if !self.notices.is_empty() {
             ui.add_space(6.0);
             egui::ScrollArea::vertical().max_height(110.0).show(ui, |ui| {
@@ -1000,6 +1210,7 @@ impl Auditor {
 impl eframe::App for Auditor {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.finish_task(ctx);
+        self.finish_update(ctx);
         if self.task.is_some() && ctx.input(|i| i.viewport().close_requested()) {
             // A running measurement stops within a second; the window can then be closed.
             self.cancel.store(true, Ordering::Relaxed);
