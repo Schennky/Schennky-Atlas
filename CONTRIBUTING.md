@@ -59,7 +59,9 @@ L'installeur Inno Setup (`installer\atlas.iss`) installe l'application pour tous
 
 3. Le workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) vérifie que le tag correspond à `Cargo.toml`, lance les tests, compile l'application et l'installeur, puis publie la release avec `SchennkyAtlas-Setup-0.2.0.exe`. Les notes de version sont générées automatiquement et modifiables ensuite sur GitHub.
 
-Les tags `v*` sont protégés : un tag publié ne peut plus être supprimé ni déplacé. En cas d'erreur, publie une nouvelle version.
+Les tags `v*` sont protégés : un tag publié ne peut plus être supprimé ni déplacé. Si le workflow échoue pour une raison extérieure au code du tag, corrige le workflow sur `main`, puis relance la publication depuis **Actions > Release > Run workflow** en indiquant le tag. Si le code du tag est en cause, publie une nouvelle version.
+
+Le dépôt est au format SHA-256 : `actions/checkout` ne fonctionne pas, le workflow récupère le code avec `git clone`.
 
 Pour créer l'installeur en local, installe [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`), puis lance, après `cargo build --release` :
 

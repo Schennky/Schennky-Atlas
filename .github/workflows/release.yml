@@ -1,27 +1,46 @@
 # Publie une release quand un tag vX.Y.Z est poussé :
 # compile l'application, crée l'installeur Inno Setup et le joint à la release GitHub.
 # L'application vérifie cette release au démarrage pour proposer la mise à jour.
+# Lancement manuel possible (onglet Actions > Release > Run workflow) pour un tag existant.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag existant à publier (ex. v0.1.0)"
+        required: true
 
 permissions:
   contents: write
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   release:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      # Le dépôt est au format SHA-256, que actions/checkout ne gère pas :
+      # git clone détecte le format tout seul.
+      - name: Récupérer le code
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$env:GH_TOKEN"))
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" -c advice.detachedHead=false `
+            clone --depth 1 --branch $env:TAG "https://github.com/${{ github.repository }}" .
+          if ($LASTEXITCODE -ne 0) { throw "Impossible de récupérer le tag $env:TAG." }
 
       - name: Vérifier que le tag correspond à Cargo.toml
         shell: pwsh
         run: |
           $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
-          if ("v$version" -ne $env:GITHUB_REF_NAME) {
-            throw "Le tag $env:GITHUB_REF_NAME ne correspond pas à la version $version de Cargo.toml."
+          if ("v$version" -ne $env:TAG) {
+            throw "Le tag $env:TAG ne correspond pas à la version $version de Cargo.toml."
           }
           "VERSION=$version" >> $env:GITHUB_ENV
 
@@ -57,5 +76,5 @@ jobs:
             $title += " (bêta)"
             $notes = "⚠️ **Version bêta.** Crée un point de restauration avant d'appliquer des changements et signale les problèmes dans les [issues](https://github.com/${{ github.repository }}/issues)."
           }
-          gh release create $env:GITHUB_REF_NAME "target\installer\SchennkyAtlas-Setup-$env:VERSION.exe" `
-            --title $title --notes $notes --generate-notes
+          gh release create $env:TAG "target\installer\SchennkyAtlas-Setup-$env:VERSION.exe" `
+            --repo "${{ github.repository }}" --verify-tag --title $title --notes $notes --generate-notes
